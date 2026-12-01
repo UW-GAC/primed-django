@@ -90,6 +90,8 @@ EXISTING_USER_RESP_JSON = {
     "sub": "99999",
 }
 
+DEBUG_INFO_RESP_JSON = {"roles": []}
+
 
 def sign_id_token(payload):
     """
@@ -108,7 +110,7 @@ class CustomProviderLoginTest(TestCase):
     def setUp(self):
         """Set up test fixtures"""
         self.client = Client()
-        self.setup_time = datetime.datetime.now(datetime.timezone.utc)
+        self.setup_time = datetime.datetime.now(datetime.UTC)
         # Create a SocialApp for your custom provider
         self.social_app = SocialApp.objects.create(
             provider=CustomProvider.id,  # Replace with your provider ID
@@ -135,6 +137,7 @@ class CustomProviderLoginTest(TestCase):
             "username": "testuser",
             "verified": True,
         }
+        self.adapter = CustomAdapter(RequestFactory().get("/fake-url/"))
 
     def get_id_token(self):
         app = get_adapter().get_app(request=None, provider=CustomProvider.id)
@@ -168,11 +171,9 @@ class CustomProviderLoginTest(TestCase):
     def test_invalid_public_key(self):
         """Test invalid key formatting"""
         responses.add(responses.GET, CustomAdapter.public_key_url, json=INVALID_KEY_RESP_JSON, status=200)
-        rf = RequestFactory()
-        request = rf.get("/fake-url/", HTTP_HOST="testserver")
-        adapter = CustomAdapter(request)
+
         with self.assertRaises(OAuth2Error):
-            adapter.get_public_key(headers={"HTTP_HOST": "foo"})
+            self.adapter.get_public_key(headers={"HTTP_HOST": "foo"})
 
     @responses.activate
     def test_complete_oauth_login_flow(self):
@@ -198,6 +199,8 @@ class CustomProviderLoginTest(TestCase):
         responses.add(responses.POST, CustomAdapter.access_token_url, json=self.get_login_response_json(), status=200)
         responses.add(responses.GET, CustomAdapter.public_key_url, json=KEY_SERVER_RESP_JSON, status=200)
         responses.add(responses.GET, CustomAdapter.profile_url, json=USER_INFO_RESP_JSON, status=200)
+        responses.add(responses.GET, CustomAdapter.debug_url, json=DEBUG_INFO_RESP_JSON, status=200)
+
         callback_response = self.client.get(
             callback_url,
             {
@@ -218,7 +221,6 @@ class CustomProviderLoginTest(TestCase):
         # Verify user is logged in
         self.assertTrue("_auth_user_id" in self.client.session, f"session: {self.client.session}")
         self.assertEqual(int(self.client.session["_auth_user_id"]), user.id)
-        responses.mock.assert_all_requests_are_fired
 
     @responses.activate
     def test_login_existing_user(self):
@@ -252,6 +254,8 @@ class CustomProviderLoginTest(TestCase):
         responses.add(responses.POST, CustomAdapter.access_token_url, json=self.get_login_response_json(), status=200)
         responses.add(responses.GET, CustomAdapter.public_key_url, json=KEY_SERVER_RESP_JSON, status=200)
         responses.add(responses.GET, CustomAdapter.profile_url, json=EXISTING_USER_RESP_JSON, status=200)
+        responses.add(responses.GET, CustomAdapter.debug_url, json=DEBUG_INFO_RESP_JSON, status=200)
+
         callback_response = self.client.get(
             callback_url,
             {
@@ -263,7 +267,6 @@ class CustomProviderLoginTest(TestCase):
         # Verify user is logged in
         self.assertTrue("_auth_user_id" in self.client.session, f"session: {self.client.session.__dict__}")
         self.assertEqual(int(self.client.session["_auth_user_id"]), existing_user.id)
-        responses.mock.assert_all_requests_are_fired
 
     @patch("requests.post")
     def test_token_exchange_failure(self, mock_post):
@@ -330,6 +333,53 @@ class CustomProviderLoginTest(TestCase):
         provider_ids = [p.id for p in provider_classes]
         self.assertIn(CustomProvider.id, provider_ids)
 
+    def test_invalid_id_token_raises_oauth2_error(self):
+        """Test that a PyJWTError is converted to OAuth2Error."""
+
+        id_token = Mock(token=self.get_id_token())
+
+        with (
+            patch.object(self.adapter, "get_public_key", return_value="mock-public-key"),
+            patch.object(
+                jwt,
+                "decode",
+                side_effect=jwt.InvalidTokenError("invalid token"),
+            ),
+            self.assertRaisesRegex(OAuth2Error, "Invalid id_token") as context,
+        ):
+            self.adapter.get_scopes_from_token(
+                id_token=id_token,
+                headers={"HTTP_HOST": "testserver"},
+            )
+
+        self.assertIsInstance(context.exception.__cause__, jwt.PyJWTError)
+
+    @patch("primed.drupal_oauth_provider.views.requests.get")
+    def test_invalid_public_key_json(self, mock_get):
+        mock_get.return_value.json.side_effect = json.JSONDecodeError("Invalid JSON", "x", 0)
+        with self.assertRaisesRegex(OAuth2Error, "Error retrieving drupal public key"):
+            self.adapter._get_public_key_jwk({})
+
+    def test_adapter_debug_roles_as_list(self):
+        result = self.adapter.get_roles_from_debug_endpoint({"roles": ["role_a", "role_b"]})
+        self.assertEqual(result, ["role_a", "role_b"])
+
+    def test_adapter_debug_roles_as_dict(self):
+        result = self.adapter.get_roles_from_debug_endpoint({"roles": {"1": "role_a", "2": "role_b"}})
+        self.assertEqual(result, ["role_a", "role_b"])
+
+    def test_adapter_debug_roles_empty_list(self):
+        self.assertEqual(self.adapter.get_roles_from_debug_endpoint({"roles": []}), [])
+
+    def test_adapter_debug_roles_empty_dict(self):
+        self.assertEqual(self.adapter.get_roles_from_debug_endpoint({"roles": {}}), [])
+
+    def test_adapter_debug_roles_none(self):
+        self.assertEqual(self.adapter.get_roles_from_debug_endpoint({"roles": None}), [])
+
+    def test_adapter_debug_roles_missing(self):
+        self.assertEqual(self.adapter.get_roles_from_debug_endpoint({}), [])
+
 
 class TestProviderConfig(TestCase):
     def setUp(self):
@@ -358,9 +408,20 @@ class TestProviderConfig(TestCase):
         rf = RequestFactory()
         request = rf.get("/fake-url/")
         custom_provider_settings["drupal_oauth_provider"]["SCOPES"] = None
-        with override_settings(SOCIALACCOUNT_PROVIDERS=custom_provider_settings):
-            with self.assertRaises(ImproperlyConfigured):
-                CustomProvider(request, app=self.app).get_provider_scope_config()
+        with override_settings(SOCIALACCOUNT_PROVIDERS=custom_provider_settings) and self.assertRaises(
+            ImproperlyConfigured
+        ):
+            CustomProvider(request, app=self.app).get_provider_scope_config()
+
+    def test_custom_provider_scope_config_invalid_type(self):
+        custom_provider_settings = settings.SOCIALACCOUNT_PROVIDERS
+        rf = RequestFactory()
+        request = rf.get("/fake-url/")
+        custom_provider_settings["drupal_oauth_provider"]["SCOPES"] = "Foobar"
+        with override_settings(SOCIALACCOUNT_PROVIDERS=custom_provider_settings) and self.assertRaises(
+            ImproperlyConfigured
+        ):
+            CustomProvider(request, app=self.app).get_provider_scope_config()
 
     def test_custom_provider_scope_detail_config(self):
         custom_provider_settings = settings.SOCIALACCOUNT_PROVIDERS
@@ -373,9 +434,10 @@ class TestProviderConfig(TestCase):
                 "django_group_name": "Z",
             }
         ]
-        with override_settings(SOCIALACCOUNT_PROVIDERS=custom_provider_settings):
-            with self.assertRaises(ImproperlyConfigured):
-                CustomProvider(request, app=self.app).get_provider_managed_scope_status()
+        with override_settings(SOCIALACCOUNT_PROVIDERS=custom_provider_settings) and self.assertRaises(
+            ImproperlyConfigured
+        ):
+            CustomProvider(request, app=self.app).get_provider_managed_scope_status()
 
     def test_custom_provider_has_scope(self):
         custom_provider_settings = settings.SOCIALACCOUNT_PROVIDERS
