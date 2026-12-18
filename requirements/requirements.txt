@@ -39,7 +39,7 @@ crispy-bootstrap5==2026.9
     # via
     #   -r requirements/requirements.in
     #   django-anvil-consortium-manager
-cryptography==50.0.2
+cryptography==51.0.1
     # via -r requirements/requirements.in
 django==5.2.17
     # via
@@ -58,7 +58,7 @@ django==5.2.17
     #   django-picklefield
     #   django-simple-history
     #   django-tables2
-django-allauth==65.21.1
+django-allauth==65.23.1
     # via -r requirements/requirements.in
 django-anvil-consortium-manager @ git+https://github.com/UW-GAC/django-anvil-consortium-manager.git@v0.36.0
     # via -r requirements/requirements.in
@@ -71,7 +71,7 @@ django-crispy-forms==2.7
     #   -r requirements/requirements.in
     #   crispy-bootstrap5
     #   django-anvil-consortium-manager
-django-dbbackup==5.4.0
+django-dbbackup==5.4.5
     # via -r requirements/requirements.in
 django-environ==0.14.0
     # via -r requirements/requirements.in
@@ -97,7 +97,7 @@ django-simple-history==3.13.0
     #   django-anvil-consortium-manager
 django-tables2==2.7.0
     # via django-anvil-consortium-manager
-django-tree-queries==0.28.0
+django-tree-queries==0.30.1
     # via -r requirements/requirements.in
 fastobo==0.13.0
     # via pronto
@@ -115,7 +115,7 @@ jsonschema==4.26.0
     # via -r requirements/requirements.in
 jsonschema-specifications==2023.12.1
     # via jsonschema
-mysqlclient==2.3.0
+mysqlclient==2.3.2
     # via -r requirements/requirements.in
 networkx==3.1
     # via
@@ -137,7 +137,7 @@ packaging==26.3
     #   wheel
 pandas==3.0.6
     # via -r requirements/requirements.in
-pip-tools==7.6.2
+pip-tools==7.7.0
     # via -r requirements/requirements.in
 plotly==5.19.0
     # via django-anvil-consortium-manager
