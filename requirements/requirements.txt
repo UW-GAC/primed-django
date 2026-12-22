@@ -58,7 +58,7 @@ django==5.2.17
     #   django-picklefield
     #   django-simple-history
     #   django-tables2
-django-allauth==65.23.1
+django-allauth==65.23.2
     # via -r requirements/requirements.in
 django-anvil-consortium-manager @ git+https://github.com/UW-GAC/django-anvil-consortium-manager.git@v0.36.0
     # via -r requirements/requirements.in
@@ -97,7 +97,7 @@ django-simple-history==3.13.0
     #   django-anvil-consortium-manager
 django-tables2==2.7.0
     # via django-anvil-consortium-manager
-django-tree-queries==0.30.1
+django-tree-queries==0.31.0
     # via -r requirements/requirements.in
 fastobo==0.13.0
     # via pronto
